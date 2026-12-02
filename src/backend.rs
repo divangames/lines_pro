@@ -18,7 +18,9 @@ pub struct Inventory {
     pub board: Vec<Value>, pub bios: Vec<Value>, pub cpu: Vec<Value>,
     pub gpu: Vec<Value>, pub memory: Vec<Value>, pub memory_arrays:Vec<Value>,pub computer:Vec<Value>,pub disks: Vec<Value>,
     pub os: Vec<Value>, pub network: Vec<Value>,
+    pub audio:Vec<Value>, pub monitors:Vec<Value>, pub batteries:Vec<Value>, pub volumes:Vec<Value>,
     pub devices: Vec<Device>, pub errors: Vec<String>,
+    pub details:Vec<crate::system_details::Section>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all="camelCase")]
@@ -66,7 +68,10 @@ pub fn run_script(script: &str, timeout: Duration) -> Result<String, String> {
     Ok(text.trim_start_matches('\u{feff}').trim().to_string())
 }
 pub fn inventory() -> Result<Inventory,String> {
-    serde_json::from_str(&run_script(include_str!("inventory.ps1"),Duration::from_secs(90))?).map_err(|e|format!("Ошибка данных оборудования: {e}"))
+    let mut inv:Inventory=serde_json::from_str(&run_script(include_str!("inventory.ps1"),Duration::from_secs(90))?).map_err(|e|format!("Ошибка данных оборудования: {e}"))?;
+    inv.details=crate::system_details::collect();
+    if inv.memory.iter().any(|m|m["SMBIOSMemoryType"].as_u64()==Some(34)){inv.details.push(crate::spd::collect());}
+    Ok(inv)
 }
 pub fn updates() -> Result<Updates,String> {
     serde_json::from_str(&run_script(include_str!("updates.ps1"),Duration::from_secs(240))?).map_err(|e|format!("Ошибка данных обновлений: {e}"))

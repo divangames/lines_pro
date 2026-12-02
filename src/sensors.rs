@@ -3,8 +3,8 @@ use eframe::egui::{self,RichText};
 use serde::{Serialize,Deserialize};
 use serde_json::Value;
 use std::{sync::mpsc::{self,Receiver},time::{Instant,Duration}};
-#[derive(Default,Clone,Serialize,Deserialize)]#[serde(default)]pub struct Sample{pub at:String,pub cpu:Vec<Value>,pub gpu:Vec<Value>,pub memory:Value,pub errors:Vec<String>,pub electrical:Vec<Value>,pub power_plan:String,pub batteries:Vec<Value>,pub psus:Vec<String>}
-pub fn collect()->Result<Sample,String>{let mut sample:Sample=serde_json::from_str(&run_script(include_str!("telemetry.ps1"),Duration::from_secs(20))?).map_err(|e|e.to_string())?;match crate::native_gpu::collect(){Ok(gpu)=>sample.gpu=gpu,Err(e)=>sample.errors.push(e)}Ok(sample)}
+#[derive(Default,Clone,Serialize,Deserialize)]#[serde(default)]pub struct Sample{pub at:String,pub cpu:Vec<Value>,pub gpu:Vec<Value>,pub memory:Value,pub errors:Vec<String>,pub electrical:Vec<Value>,pub monitoring:Vec<Value>,pub power_plan:String,pub batteries:Vec<Value>,pub psus:Vec<String>}
+pub fn collect()->Result<Sample,String>{let mut sample:Sample=serde_json::from_str(&run_script(include_str!("telemetry.ps1"),Duration::from_secs(20))?).map_err(|e|e.to_string())?;match crate::native_gpu::collect(){Ok(gpu)=>sample.gpu=gpu,Err(e)=>sample.errors.push(e)}match crate::cpu_msr::collect(){Ok(v)=>sample.monitoring.extend(v),Err(e)=>sample.errors.push(e)}Ok(sample)}
 pub struct Sensors{pub cpu_live:crate::native_cpu::Cpu,pub sample:Sample,rx:Option<Receiver<Result<Sample,String>>>,last:Instant,error:String,pub gpu_index:usize}
 impl Default for Sensors{fn default()->Self{Self{cpu_live:Default::default(),sample:Sample::default(),rx:None,last:Instant::now()-Duration::from_secs(30),error:String::new(),gpu_index:0}}}
 pub fn number(v:&Value,key:&str)->Option<f32>{v[key].as_f64().map(|n|n as f32).or_else(||v[key].as_str()?.parse().ok()).filter(|n|n.is_finite())}
@@ -21,8 +21,11 @@ impl Sensors{
             ui.columns(2,|c|{widgets::row(&mut c[0],"Производитель",val(v,"Manufacturer"));widgets::row(&mut c[0],"Сокет",val(v,"SocketDesignation"));widgets::row(&mut c[0],"Ядра / потоки",format!("{} / {}",val(v,"NumberOfCores"),val(v,"NumberOfLogicalProcessors")));widgets::row(&mut c[0],"Разрядность",format!("{} бит",val(v,"AddressWidth")));widgets::row(&mut c[1],"L2 / L3",format!("{} / {} КБ",val(v,"L2CacheSize"),val(v,"L3CacheSize")));widgets::row(&mut c[1],"Revision",val(v,"Revision"));widgets::row(&mut c[1],"Виртуализация",val(v,"VirtualizationFirmwareEnabled"));widgets::row(&mut c[1],"Частота SMBIOS",format!("{} МГц",val(v,"MaxClockSpeed")));});
             ui.label(RichText::new(val(v,"Description")).small().color(MUTED));
         });}
+        let native:Vec<_>=self.sample.monitoring.iter().filter(|v|v["id"].as_str().is_some_and(|id|id.starts_with("intel/"))).collect();
+        if !native.is_empty(){ui.label(RichText::new("Температура и питание · Intel DTS / RAPL").color(MUTED));for v in native.iter().filter(|v|v["id"].as_str().unwrap_or("").contains("package")){widgets::row(ui,&val(v,"name"),format!("{} {}",val(v,"value"),match v["kind"].as_str(){Some("Temperature")=>"°C",Some("Power")=>"Вт",_=>""}));}egui::CollapsingHeader::new("Температуры логических ядер").show(ui,|ui|{for v in native.iter().filter(|v|v["id"].as_str().unwrap_or("").contains("/cpu/")){widgets::row(ui,&val(v,"name"),format!("{} °C",val(v,"value")));}});}
+        self.status(ui);
         widgets::section(ui,Icon::Cpu,"Динамика загрузки",|ui|{self.cpu_live.overview(ui);ui.add_space(8.);widgets::row(ui,"Частота Windows",self.cpu_live.frequency.map(|v|format!("{v:.0} МГц")).unwrap_or_else(||"Недоступно".into()));ui.add_space(12.);self.cpu_live.thread_charts(ui);});
-        widgets::section(ui,Icon::Board,"Возможности процессора",|ui|{widgets::row(ui,"Инструкции",features());widgets::row(ui,"Напряжение / °C","Недоступны через стандартные счётчики Windows");ui.label(RichText::new("SMBIOS и счётчики Windows. Частота здесь не заменяет измерение эффективной частоты каждого ядра. Параметры разгона не изменяются.").small().color(MUTED));});
+        widgets::section(ui,Icon::Board,"Возможности процессора",|ui|{widgets::row(ui,"Инструкции",features());widgets::row(ui,"Напряжение CPU","Стандартные счётчики Windows не предоставляют это значение");ui.label(RichText::new("SMBIOS и счётчики Windows. Частота здесь не заменяет измерение эффективной частоты каждого ядра. Параметры разгона не изменяются.").small().color(MUTED));});
     }
     pub fn gpu(&mut self,ui:&mut egui::Ui,inv:&Inventory){
         ui.label(title("Видеокарта",26.));self.status(ui);ui.add_space(8.);

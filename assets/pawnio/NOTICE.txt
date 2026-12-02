@@ -5,3 +5,7 @@ Official release archive SHA256: 09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971
 Linea calls only ioctl_read_dword at offset 0x5980. No register writes, driver installation or external monitoring process.
 An already-installed PawnIO driver and PawnIOLib.dll are required. The driver validates module signatures.
 This external module can be replaced with a compatible upstream signed module.
+
+IntelMSR.bin and IntelMSR.p: PawnIO.Modules 0.2.12, copyright namazso, LGPL-2.1-or-later. Unmodified signed module; source in Source-0.2.12.zip. Linea invokes only ioctl_read_msr for 0x1A2, 0x19C, 0x1B1, 0x606, 0x611. No MSR writes or automatic driver installation.
+
+SmbusI801.bin and SmbusI801.p: PawnIO.Modules 0.2.12, copyright Steve-Tech and contributors, LGPL-2.1-or-later. Source in Source-0.2.12.zip. Linea limits transfers to 0x50-0x57; writes only SPD5118 MR11 for page selection after device identification, restoring the original value. EEPROM, profiles and protection registers are never written. Uses the shared Access_SMBUS.HTP.Method mutex.

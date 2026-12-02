@@ -23,6 +23,14 @@ mod background;
 mod branding;
 mod widgets;
 mod hardware_ui;
+mod hardware_details;
+mod system_details;
+mod diagnostics;
+mod monitoring_ui;
+mod cpu_msr;
+mod spd;
+mod spd_bus;
+mod reports;
 mod sensors;
 mod power_ui;
 mod power_plan;
@@ -90,13 +98,15 @@ impl App {
         let args:Vec<String>=std::env::args().collect();
         if let Some(pair)=args.windows(2).find(|a|a[0]=="--exit-probe"){a.exit_probe=Some(std::path::PathBuf::from(&pair[1]));a.background.prepare_exit_probe();return a;}
         if let Some(pair)=args.windows(2).find(|a|a[0]=="--ui-smoke"){
-            a.smoke=Some(std::path::PathBuf::from(&pair[1])); if args.iter().any(|a|a=="--smoke-topic"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("knowledge-selected"),"games-crash-xmp".to_owned()));} if let Some(q)=args.windows(2).find(|a|a[0]=="--smoke-search"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("knowledge-search"),q[1].clone()));}
+            a.smoke=Some(std::path::PathBuf::from(&pair[1])); if args.iter().any(|a|a=="--smoke-details"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("hardware-detailed"),true));} if args.iter().any(|a|a=="--smoke-topic"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("knowledge-selected"),"games-crash-xmp".to_owned()));} if let Some(q)=args.windows(2).find(|a|a[0]=="--smoke-search"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("knowledge-search"),q[1].clone()));}
             if let Some(input)=args.windows(2).find(|a|a[0]=="--snapshot"){if let Ok(bytes)=std::fs::read(&input[1]){if let Ok(v)=serde_json::from_slice::<serde_json::Value>(&bytes){a.inv=serde_json::from_value(v["inventory"].clone()).ok();a.updates=serde_json::from_value(v["driverCheck"].clone()).ok();}}}
             if let Some(input)=args.windows(2).find(|a|a[0]=="--disk-snapshot"){if let Ok(bytes)=std::fs::read(&input[1]){a.disk.scan=serde_json::from_slice(&bytes).ok();}}
             if let Some(input)=args.windows(2).find(|a|a[0]=="--sensor-snapshot"){if let Ok(bytes)=std::fs::read(&input[1]){a.sensors.sample=serde_json::from_slice(&bytes).unwrap_or_default();}}
             if let Some(input)=args.windows(2).find(|a|a[0]=="--vendor-snapshot"){if let Ok(bytes)=std::fs::read(&input[1]){a.vendors=serde_json::from_slice(&bytes).unwrap_or_default();}}
+            if args.iter().any(|a|a=="--smoke-monitoring"){ctx.data_mut(|d|d.insert_temp(egui::Id::new("hardware-sensors"),true));}
             if args.iter().any(|a|a=="--smoke-updates"){a.show_driver_updates(ctx);}
             a.tab=args.windows(2).find(|a|a[0]=="--smoke-tab").and_then(|a|a[1].parse().ok()).unwrap_or(if a.only_updates{1}else{0});
+            if let Some(group)=args.windows(2).find(|a|a[0]=="--detail-group"){let index=group[1].parse::<usize>().unwrap_or(0);let search=args.windows(2).find(|a|a[0]=="--detail-search").map(|a|a[1].clone()).unwrap_or_default();ctx.data_mut(|d|d.insert_temp(egui::Id::new("hardware-detail-state"),((index,0usize),search)));}
             if let Some(class)=args.windows(2).find(|a|a[0]=="--driver-class"){if let Some(inv)=&a.inv{if let Some(d)=inv.devices.iter().find(|d|d.class.eq_ignore_ascii_case(&class[1])){a.driver_category=device_kind::classify(d).name.to_owned();}}}
             a.memory_ui.selected=args.windows(2).find(|a|a[0]=="--memory-module").and_then(|a|a[1].parse().ok());
             a.disk.prepare_snapshot(args.windows(2).find(|a|a[0]=="--ui-disk-state").map(|a|a[1].as_str()).unwrap_or(""));
@@ -126,7 +136,7 @@ impl App {
         std::thread::spawn(move||{let _=tx.send(Event::Updates(updates()));c.request_repaint();});
     }
     fn hardware(&self,ui:&mut egui::Ui) {
-        if let Some(inv)=&self.inv {hardware_ui::hardware(ui,inv)}else{ui.label("Собираем сведения об оборудовании…");}
+        if let Some(inv)=&self.inv {hardware_ui::hardware(ui,inv,&self.sensors)}else{ui.label("Собираем сведения об оборудовании…");}
     }}
 fn open(url:&str){use std::os::windows::process::CommandExt;let _=std::process::Command::new("explorer.exe").arg(url).creation_flags(0x08000000).spawn();}
 impl eframe::App for App {
@@ -160,7 +170,7 @@ impl eframe::App for App {
         self.background.show_menu(frame);
         self.disk.poll();
         if self.tab==2{self.sensors.cpu_live.tick(ctx);}
-        self.sensors.tick(ctx,(self.smoke.is_none()||std::env::args().any(|a|a=="--smoke-live-sensors")) && (self.tab==3||self.tab==4||self.tab==7) && ctx.input(|i|i.viewport().minimized!=Some(true)));
+        self.sensors.tick(ctx,(self.smoke.is_none()||std::env::args().any(|a|a=="--smoke-live-sensors")) && (self.tab==2||self.tab==3||self.tab==4||self.tab==7||(self.tab==0&&ctx.data(|d|d.get_temp::<bool>(egui::Id::new("hardware-sensors")).unwrap_or(false)))) && ctx.input(|i|i.viewport().minimized!=Some(true)));
         if self.background.tick(ctx,self.disk.busy||self.scanning||self.checking){self.scan(ctx);}
         if self.background.quit || (ctx.input(|i|i.viewport().close_requested())&&!self.background.keep_in_tray()){shutdown::arm();self.disk.cancel_for_exit();self.background.shutdown();ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;}
         if self.background.opened {self.background.opened=false;if self.inv.is_none()&&!self.scanning&&!self.checking{self.scan(ctx);}}
@@ -178,7 +188,7 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                     window_bar::controls(ui,self.background.keep_in_tray());
                     if widgets::settings_button(ui,self.tab==6).clicked(){self.tab=6;} if widgets::library_button(ui,self.tab==8).clicked(){self.tab=8;}
-                    if ui.add_enabled(self.inv.is_some(),crate::widgets::button("Сохранить TXT")).clicked(){if let Some(inv)=&self.inv{match hardware_ui::export_txt(inv,&self.vendors,&reports_dir()){Ok(p)=>self.message=format!("Сохранено: {}",p.display()),Err(e)=>self.message=format!("Не удалось сохранить: {e}")}}}
+                    ui.add_enabled_ui(self.inv.is_some(),|ui|{ui.spacing_mut().interact_size.y=38.;ui.menu_button("Сохранить отчёт",|ui|{for label in ["TXT","HTML","CSV","XML","JSON"]{if ui.button(label).clicked(){if let Some(inv)=&self.inv{let result=match label{"TXT"=>hardware_ui::export_txt(inv,&self.vendors,&reports_dir()),"HTML"=>reports::save(inv,reports::Format::Html,&reports_dir()),"CSV"=>reports::save(inv,reports::Format::Csv,&reports_dir()),"XML"=>reports::save(inv,reports::Format::Xml,&reports_dir()),_=>export(inv,self.updates.as_ref(),&reports_dir())};match result{Ok(p)=>self.message=format!("Сохранено: {}",p.display()),Err(e)=>self.message=format!("Не удалось сохранить: {e}")}}ui.close_menu();}}});});
                     let check=ui.add_enabled(!self.scanning && !self.checking && !self.vendor_checking,crate::widgets::button(RichText::new("Проверить ПК").color(Color32::WHITE)).fill(BLUE));action_left=check.rect.left();if check.clicked(){self.scan(ctx);}
                 });
                 window_bar::drag_area(ui,egui::Rect::from_min_max(egui::pos2(brand.response.rect.right()+6.,brand.response.rect.top()),egui::pos2(action_left-6.,brand.response.rect.bottom())));
@@ -227,6 +237,11 @@ fn main()->eframe::Result<()> {
     if let Some(pair)=args.windows(2).find(|a|a[0]=="--cpu-counter-probe"){native_cpu::probe(std::path::Path::new(&pair[1]));return Ok(());}
     if let Some(pair)=args.windows(2).find(|a|a[0]=="--wddm-gpu-snapshot"){let data=match wddm_gpu::collect(){Ok(v)=>serde_json::json!({"gpu":v}),Err(e)=>serde_json::json!({"error":e})};let _=std::fs::write(&pair[1],data.to_string());return Ok(());}
     if let Some(pair)=args.windows(2).find(|a|a[0]=="--native-gpu-snapshot"){let data=match native_gpu::collect(){Ok(v)=>serde_json::json!({"gpu":v}),Err(e)=>serde_json::json!({"error":e})};let _=std::fs::write(&pair[1],data.to_string());return Ok(());}
+    if let Some(pair)=args.windows(2).find(|a|a[0]=="--report-probe"){let result=(||->Result<(),String>{let data:serde_json::Value=serde_json::from_slice(&std::fs::read(&pair[1]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;let inv:Inventory=serde_json::from_value(data["inventory"].clone()).map_err(|e|e.to_string())?;let dir=args.windows(2).find(|a|a[0]=="--output").map(|a|std::path::PathBuf::from(&a[1])).unwrap_or_else(reports_dir);for format in [reports::Format::Html,reports::Format::Csv,reports::Format::Xml]{reports::save(&inv,format,&dir)?;}Ok(())})();if result.is_err(){std::process::exit(1)}return Ok(());}
+    if let Some(pair)=args.windows(2).find(|a|a[0]=="--cpu-msr-probe"){let mut samples=vec![];for _ in 0..3{samples.push(match cpu_msr::collect(){Ok(v)=>serde_json::json!({"readings":v}),Err(e)=>serde_json::json!({"error":e})});std::thread::sleep(Duration::from_millis(1100));}let _=std::fs::write(&pair[1],serde_json::to_vec_pretty(&samples).unwrap());return Ok(());}
+    if let Some(pair)=args.windows(2).find(|a|a[0]=="--spd-probe"){let _=std::fs::write(&pair[1],serde_json::to_vec_pretty(&spd::collect()).unwrap());return Ok(());}
+    if let Some(pair)=args.windows(2).find(|a|a[0]=="--benchmark-probe"){let result=diagnostics::benchmark(128,Duration::from_secs(1),&std::sync::atomic::AtomicBool::new(false));match result{Ok(v)=>{if std::fs::write(&pair[1],serde_json::to_vec_pretty(&v).unwrap()).is_err(){std::process::exit(1)}},Err(_)=>std::process::exit(1)}return Ok(());}
+    if args.iter().any(|a|a=="--diagnostics-window"||a=="--diagnostics-smoke"){return diagnostics::run();}
     if args.iter().any(|a|a=="--stress-window"||a=="--stress-ui-smoke"||a=="--stress-preview"||a=="--gpu-benchmark"||a=="--gpu-burn-in"){return stress::run();}
     if let Some(pair)=args.windows(2).find(|a|a[0]=="--notification-probe"){if background::notification_probe(std::path::Path::new(&pair[1])).is_err(){std::process::exit(1)}return Ok(())}
     if args.iter().any(|a|a=="--sensors"||a=="--vendor-check"){
