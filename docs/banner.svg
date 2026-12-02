@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360">
+<rect width="1280" height="360" rx="28" fill="#f5f6f8"/>
+<path d="M77 128L106 79M101 128L130 79" fill="none" stroke="#1759e8" stroke-width="10" stroke-linecap="round"/>
+<text x="160" y="132" font-family="Segoe UI,Arial,sans-serif" font-size="76" font-weight="700" fill="#18202e">Линия</text>
+<text x="75" y="205" font-family="Segoe UI,Arial,sans-serif" font-size="32" fill="#18202e">Ваш компьютер. Понятно и по делу.</text>
+<text x="76" y="248" font-family="Segoe UI,Arial,sans-serif" font-size="21" fill="#626b7c">Оборудование · драйверы · диагностика · стресс-тесты</text>
+<rect x="76" y="280" width="158" height="36" rx="18" fill="#dee9ff"/><text x="98" y="304" font-family="Segoe UI,Arial,sans-serif" font-size="16" fill="#1759e8">Windows 10 / 11</text>
+<rect x="246" y="280" width="137" height="36" rx="18" fill="#fff"/><text x="268" y="304" font-family="Segoe UI,Arial,sans-serif" font-size="16" fill="#626b7c">Portable · x64</text>
+<rect x="936" y="62" width="246" height="236" rx="24" fill="#fff"/>
+<rect x="981" y="102" width="156" height="109" rx="10" fill="none" stroke="#1759e8" stroke-width="6"/>
+<path d="M1059 211v36m-32 0h64" fill="none" stroke="#1759e8" stroke-width="6" stroke-linecap="round"/>
+<path d="M1008 166h23l12-24 20 41 13-27h33" fill="none" stroke="#1759e8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,7 @@
+IntelMCHBAR.bin from PawnIO.Modules 0.2.12 (unmodified signed module).
+Copyright (C) 2026 Gen Li; LGPL-2.1-or-later. See LICENSE.txt and Source-0.2.12.zip.
+Upstream: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12
+Official release archive SHA256: 09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971b178a65244fb0af9d
+Linea calls only ioctl_read_dword at offset 0x5980. No register writes, driver installation or external monitoring process.
+An already-installed PawnIO driver and PawnIOLib.dll are required. The driver validates module signatures.
+This external module can be replaced with a compatible upstream signed module.

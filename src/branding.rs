@@ -1,0 +1,5 @@
+use eframe::egui;
+/// Geometry from linesonline.pro's actual header LogoMark: viewBox 0 0 30 30,
+/// M5 23 15 7 M13 23 23 7, stroke 4.5, round caps, #1759e8.
+pub fn mark(ui:&mut egui::Ui){let(r,_)=ui.allocate_exact_size(egui::vec2(30.0,30.0),egui::Sense::hover());let p=ui.painter();for(a,b)in[(egui::vec2(5.0,23.0),egui::vec2(15.0,7.0)),(egui::vec2(13.0,23.0),egui::vec2(23.0,7.0))]{let a=r.min+a;let b=r.min+b;p.line_segment([a,b],egui::Stroke::new(4.5_f32,crate::BLUE));p.circle_filled(a,2.25,crate::BLUE);p.circle_filled(b,2.25,crate::BLUE);}}
+pub fn pixels(size:usize)->Vec<u8>{let mut out=vec![0;size*size*4];for y in 0..size{for x in 0..size{let mut hits=0;for sy in 0..4{for sx in 0..4{let px=(x as f32+(sx as f32+0.5)/4.0)*30.0/size as f32;let py=(y as f32+(sy as f32+0.5)/4.0)*30.0/size as f32;for ax in[5.0_f32,13.0]{let t=(((px-ax)*10.0+(py-23.0)*(-16.0))/356.0).clamp(0.0,1.0);let dx=px-ax-t*10.0;let dy=py-23.0+t*16.0;if dx*dx+dy*dy<=2.25*2.25{hits+=1;break}}}}let i=(y*size+x)*4;out[i..i+4].copy_from_slice(&[23,89,232,(hits*255/16) as u8]);}}out}
