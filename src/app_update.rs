@@ -102,7 +102,7 @@ impl Updater{
  use super::*;
  #[test]fn compares_numeric_versions(){assert!(version("v0.10.0")>version("0.2.0"));assert_eq!(version("1.2.3-beta"),None);assert_eq!(version("1.2"),None);}
  #[test]fn rejects_script_and_path_in_repository(){for s in ["../repo","a/b/c","a/b'","https://github.com/a/b"]{assert!(!valid_repo(s));}assert!(valid_repo("owner/linea"));}
- #[test]fn release_requires_matching_asset_and_hash(){let mut v=serde_json::json!({"tag_name":"v0.2.0","assets":[{"name":"Linea-0.2.0-x64.zip","browser_download_url":"https://github.com/owner/linea/releases/download/v0.2.0/Linea-0.2.0-x64.zip","digest":format!("sha256:{}","a".repeat(64))}]});assert!(select_release("owner/linea",v.clone()).unwrap().is_some());v["assets"][0]["digest"]=serde_json::Value::Null;assert!(select_release("owner/linea",v).is_err());}
+ #[test]fn release_requires_matching_asset_and_hash(){let current=version(env!("CARGO_PKG_VERSION")).unwrap();let next=format!("{}.{}.{}",current[0],current[1],current[2]+1);let mut v=serde_json::json!({"tag_name":format!("v{next}"),"assets":[{"name":format!("Linea-{next}-x64.zip"),"browser_download_url":format!("https://github.com/owner/linea/releases/download/v{next}/Linea-{next}-x64.zip"),"digest":format!("sha256:{}","a".repeat(64))}]});assert!(select_release("owner/linea",v.clone()).unwrap().is_some());v["assets"][0]["digest"]=serde_json::Value::Null;assert!(select_release("owner/linea",v).is_err());}
 }
 
 #[cfg(test)]mod interaction_tests{
