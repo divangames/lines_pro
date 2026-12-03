@@ -17,7 +17,7 @@ pub fn show(ui:&mut egui::Ui,s:&Sample){
     let id=egui::Id::new("hardware-sensor-stats");let mut state=ui.ctx().data(|d|d.get_temp::<Stats>(id).unwrap_or_default());let rows=readings(s);
     if state.last!=s.at{for r in &rows{let range=state.ranges.entry(r.id.clone()).or_insert((r.value,r.value));range.0=range.0.min(r.value);range.1=range.1.max(r.value);}state.last=s.at.clone();}
     ui.horizontal_wrapped(|ui|{widgets::text_input(ui,&mut state.search,260.,"Найти датчик");if ui.add(widgets::button("Сбросить мин./макс.")).clicked(){state.ranges.clear();state.last.clear();}if ui.add_enabled(!rows.is_empty(),widgets::button("Сохранить CSV")).clicked(){let dir=crate::backend::reports_dir();let path=dir.join(format!("sensors-{}.csv",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));state.message=match std::fs::create_dir_all(&dir).and_then(|_|std::fs::write(&path,csv(&rows,&s.at))){Ok(_)=>format!("Сохранено: {}",path.display()),Err(e)=>format!("Ошибка: {e}")};}});
-    ui.label(RichText::new(if s.at.is_empty(){"Ожидание первого измерения…".into()}else{format!("Последний снимок: {} · опрос примерно раз в 3 секунды",s.at)}).small().color(MUTED));
+    ui.label(RichText::new(if s.at.is_empty(){"Ожидание первого измерения…".into()}else{format!("Последний снимок: {} · опрос примерно раз в 10 секунд",s.at)}).small().color(MUTED));
     if s.monitoring.is_empty(){ui.label(RichText::new("Дополнительные датчики платы доступны только при поддержке собственным модулем или уже запущенным провайдером мониторинга. Недоступные показания не заменяются нулями.").small().color(MUTED));}
     for e in &s.errors{ui.colored_label(crate::RED,e);}
     if !state.message.is_empty(){ui.label(&state.message);}

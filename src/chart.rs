@@ -11,8 +11,9 @@ pub fn chart(ui:&mut egui::Ui,key:impl std::hash::Hash,stamp:&str,load:Option<f3
  let (r,response)=ui.allocate_exact_size(Vec2::new(ui.available_width(),height),egui::Sense::hover());
  let plot=Rect::from_min_max(r.min+if compact{Vec2::new(4.,4.)}else{Vec2::new(38.,36.)},r.max-if compact{Vec2::new(4.,4.)}else{Vec2::new(38.,24.)});
  let hover=response.hover_pos().filter(|p|plot.contains(*p));
- if hover.is_some(){if h.frozen.is_none(){h.frozen=Some((now-0.45,h.points.iter().cloned().collect()));}}else{h.frozen=None;}
- let (end,points)=h.frozen.clone().unwrap_or_else(||(now-0.45,h.points.iter().cloned().collect()));
+ if hover.is_some(){if h.frozen.is_none(){h.frozen=Some((now-1.0,h.points.iter().cloned().collect()));}}else{h.frozen=None;}
+ // One-second playback buffer reveals segments between real samples continuously.
+ let (end,points)=h.frozen.clone().unwrap_or_else(||(now-1.0,h.points.iter().cloned().collect()));
  let p=ui.painter();p.rect_filled(r,if compact{6.}else{12.},Color32::from_rgb(246,249,255));let ink=p.with_clip_rect(plot);
  let x=|t:f64|plot.right()-((end-t)/60.)as f32*plot.width();
  let point=|s:&Sample,v:f32,max:f32|Pos2::new(x(s.time),plot.bottom()-v/max*plot.height());
@@ -35,7 +36,7 @@ pub fn chart(ui:&mut egui::Ui,key:impl std::hash::Hash,stamp:&str,load:Option<f3
  if !compact{p.text(r.min+Vec2::new(12.,9.),egui::Align2::LEFT_TOP,text(selected.or_else(||points.last())),egui::FontId::proportional(12.),crate::INK);p.text(Pos2::new(plot.left(),r.bottom()-5.),egui::Align2::LEFT_BOTTOM,"−60 с · % слева / °C справа",egui::FontId::proportional(10.),MUTED);p.text(Pos2::new(plot.right(),r.bottom()-5.),egui::Align2::RIGHT_BOTTOM,selected.map(|s|format!("Замер {:.1} с назад · пауза",now-s.time)).unwrap_or_else(||"Наведите для анализа".into()),egui::FontId::proportional(10.),MUTED);}
  if hover.is_some(){if let Some(s)=selected{egui::show_tooltip_at_pointer(ui.ctx(),ui.layer_id(),id.with("readout"),|ui|{ui.set_width(245.);ui.label(RichText::new(text(Some(s))).strong());ui.label(format!("Замер {:.1} с назад",now-s.time));ui.label("История на паузе, сбор продолжается");});}}
  if points.is_empty()&&!compact{p.text(plot.center(),egui::Align2::CENTER_CENTER,"Ожидаем измерения",egui::FontId::proportional(12.),MUTED);}
- if ui.is_rect_visible(r)&&h.points.back().is_some_and(|s|now-s.time<10.){ui.ctx().request_repaint_after(std::time::Duration::from_millis(if hover.is_some(){100}else{16}));}
+ if ui.input(|i|i.viewport().focused!=Some(false))&&ui.is_rect_visible(r)&&h.points.back().is_some_and(|s|now-s.time<10.){ui.ctx().request_repaint_after(std::time::Duration::from_millis(if hover.is_some(){100}else{16}));}
  ui.ctx().data_mut(|d|d.insert_temp(id,h));
 }
 #[cfg(test)]mod tests{use super::*;

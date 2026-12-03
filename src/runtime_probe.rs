@@ -1,0 +1,4 @@
+use std::{path::PathBuf,time::Instant};
+pub struct Probe{dir:PathBuf,start:Instant,frames:u64}
+impl Probe{pub fn new(dir:PathBuf)->Self{let _=std::fs::create_dir_all(&dir);let _=std::fs::write(dir.join("started.json"),serde_json::json!({"pid":std::process::id()}).to_string());Self{dir,start:Instant::now(),frames:0}}
+pub fn tick(&mut self,ctx:&eframe::egui::Context)->bool{self.frames+=1;let _=std::fs::write(self.dir.join("heartbeat.json"),serde_json::json!({"elapsed":self.start.elapsed().as_secs_f64(),"frames":self.frames}).to_string());if self.start.elapsed().as_secs()>=40{let _=std::fs::write(self.dir.join("finished.json"),serde_json::json!({"elapsed":self.start.elapsed().as_secs_f64(),"ui_frames":self.frames,"monitor_log":self.dir.join("monitoring/current.jsonl").exists()}).to_string());return true}ctx.request_repaint_after(std::time::Duration::from_secs(5));false}}

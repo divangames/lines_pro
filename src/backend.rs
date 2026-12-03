@@ -42,12 +42,13 @@ impl Updates {
 }
 
 pub fn run_script(script: &str, timeout: Duration) -> Result<String, String> {
+    if crate::runtime_policy::cancelled(){return Err("Проверка приостановлена: игра или ручная пауза".into())}
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     let system_root = std::env::var_os("SystemRoot").ok_or("SystemRoot отсутствует")?;
     let exe = PathBuf::from(system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut child = Command::new(exe).args(["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",&encoded])
-        .creation_flags(0x08000000).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        .creation_flags(0x08004000).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let mut stdout = child.stdout.take().ok_or("Нет stdout")?;
     let mut stderr = child.stderr.take().ok_or("Нет stderr")?;
     let out = std::thread::spawn(move || { let mut s=Vec::new(); stdout.read_to_end(&mut s).map(|_|s) });
@@ -56,7 +57,7 @@ pub fn run_script(script: &str, timeout: Duration) -> Result<String, String> {
     let status=loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(120)),
+            Ok(None) if start.elapsed() < timeout&&!crate::runtime_policy::cancelled() => std::thread::sleep(Duration::from_millis(120)),
             _ => { let _=child.kill(); let _=child.wait(); let _=out.join(); let _=err.join(); return Err("Проверка не завершилась вовремя. Повторите её; проверьте доступ к Windows Update.".into()); }
         }
     };
@@ -66,6 +67,9 @@ pub fn run_script(script: &str, timeout: Duration) -> Result<String, String> {
     let errors=String::from_utf8_lossy(&errors_raw);
     if !status.success() { return Err(errors.chars().take(1200).collect()); }
     Ok(text.trim_start_matches('\u{feff}').trim().to_string())
+}
+pub fn inventory_quick() -> Result<Inventory,String> {
+    serde_json::from_str(&run_script(include_str!("inventory.ps1"),Duration::from_secs(90))?).map_err(|e|format!("Ошибка данных оборудования: {e}"))
 }
 pub fn inventory() -> Result<Inventory,String> {
     let mut inv:Inventory=serde_json::from_str(&run_script(include_str!("inventory.ps1"),Duration::from_secs(90))?).map_err(|e|format!("Ошибка данных оборудования: {e}"))?;

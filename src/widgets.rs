@@ -124,7 +124,7 @@ pub fn disclosure(text: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
 }
 
 pub fn library_button(ui:&mut egui::Ui,selected:bool)->egui::Response{
-    let r=ui.add_sized(Vec2::splat(38.),egui::Button::new("").corner_radius(12.).selected(selected));
+    let r=ui.add_sized(Vec2::splat(38.),egui::Button::new("").corner_radius(100.).selected(selected));
     draw(ui.painter(),Rect::from_center_size(r.rect.center(),Vec2::splat(22.)),Icon::Book,if selected{BLUE}else{MUTED});
     r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,"Библиотека решений"));
     r.on_hover_text("Библиотека решений")

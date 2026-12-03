@@ -20,7 +20,8 @@ pub fn controls(ui:&mut egui::Ui,keep_in_tray:bool){
                     ui.painter().line_segment([c+Vec2::new(4.5,-4.5),c+Vec2::new(-4.5,4.5)],stroke);
                 } else {ui.painter().line_segment([c+Vec2::new(-5.,1.),c+Vec2::new(5.,1.)],stroke);}
                 if response.clicked() {
-                    ui.ctx().send_viewport_cmd(if !is_close {egui::ViewportCommand::Minimized(true)}else if keep_in_tray{egui::ViewportCommand::Visible(false)}else{egui::ViewportCommand::Close});
+                    if keep_in_tray{ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("linea-hidden"),true));}
+                    ui.ctx().send_viewport_cmd(if !is_close {if keep_in_tray{egui::ViewportCommand::Visible(false)}else{egui::ViewportCommand::Minimized(true)}}else if keep_in_tray{egui::ViewportCommand::Visible(false)}else{egui::ViewportCommand::Close});
                 }
                 response.on_hover_text(RichText::new(label));
             }

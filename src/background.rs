@@ -6,22 +6,28 @@ use tray_icon::{TrayIcon,TrayIconBuilder,Icon,menu::{Menu,MenuItem,MenuEvent,Men
 use winreg::{RegKey,enums::*};
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(default)]
-struct Settings {tray:bool,low_space:bool,weekly:bool,threshold:u64,interval_minutes:u64,last_week:u64,last_notice:u64,snooze_until:u64}
-impl Default for Settings{fn default()->Self{Self{tray:false,low_space:false,weekly:false,threshold:10,interval_minutes:30,last_week:0,last_notice:0,snooze_until:0}}}
-pub struct Background {settings:Settings,path:PathBuf,tray:Option<TrayIcon>,menu:Option<Menu>,pub menu_requested:bool,show_id:Option<MenuId>,scan_id:Option<MenuId>,pause_id:Option<MenuId>,quit_id:Option<MenuId>,last_check:Instant,pub notice:String,rx:Option<Receiver<u64>>,cancel:Arc<AtomicBool>,scan_start:Instant,pub startup:bool,pub quit:bool,save_error:String,notification:Option<Balloon>,pub opened:bool,action_rx:Option<Receiver<String>>}
+struct Settings {monitor:bool,pause:bool,behavior_version:u32,tray:bool,low_space:bool,weekly:bool,threshold:u64,interval_minutes:u64,last_week:u64,last_notice:u64,snooze_until:u64}
+impl Default for Settings{fn default()->Self{Self{monitor:false,pause:false,behavior_version:0,tray:true,low_space:false,weekly:false,threshold:10,interval_minutes:30,last_week:0,last_notice:0,snooze_until:0}}}
+enum Wake{Menu(MenuId),Tray(TrayIconEvent)}
+pub struct Background {wake:Option<Receiver<Wake>>,pub hidden:bool,pub protected:bool,settings:Settings,path:PathBuf,tray:Option<TrayIcon>,menu:Option<Menu>,pub menu_requested:bool,show_id:Option<MenuId>,scan_id:Option<MenuId>,pause_id:Option<MenuId>,quit_id:Option<MenuId>,last_check:Instant,pub notice:String,rx:Option<Receiver<u64>>,cancel:Arc<AtomicBool>,scan_start:Instant,pub startup:bool,pub quit:bool,save_error:String,notification:Option<Balloon>,pub opened:bool,action_rx:Option<Receiver<String>>}
 fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn run_key()->std::io::Result<RegKey>{RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run",KEY_READ|KEY_WRITE)}
 fn set_startup(enabled:bool)->Result<(),String>{let key=run_key().map_err(|e|e.to_string())?;if enabled{let exe=std::env::current_exe().map_err(|e|e.to_string())?;key.set_value("Linea",&format!("\"{}\" --background",exe.display())).map_err(|e|e.to_string())}else{match key.delete_value("Linea"){Ok(_)=>Ok(()),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(e.to_string())}}}
 impl Background{
-    pub fn new()->Self{let path=std::env::current_exe().unwrap_or_default().with_file_name("linea-settings.json");let settings:Settings=std::fs::read(&path).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();let startup=run_key().ok().and_then(|k|k.get_value::<String,_>("Linea").ok()).is_some();let mut b=Self{settings,path,tray:None,menu:None,menu_requested:false,show_id:None,scan_id:None,pause_id:None,quit_id:None,last_check:Instant::now(),notice:String::new(),rx:None,cancel:Arc::new(AtomicBool::new(false)),scan_start:Instant::now(),startup,quit:false,save_error:String::new(),notification:None,opened:false,action_rx:None};if b.settings.tray{b.make_tray();}b}
+    pub fn new()->Self{let path=std::env::current_exe().unwrap_or_default().with_file_name("linea-settings.json");let mut settings:Settings=std::fs::read(&path).ok().and_then(|v|serde_json::from_slice(&v).ok()).unwrap_or_default();if settings.behavior_version<1{settings.tray=true;settings.behavior_version=1;}let startup=run_key().ok().and_then(|k|k.get_value::<String,_>("Linea").ok()).is_some();let mut b=Self{wake:None,hidden:false,protected:false,settings,path,tray:None,menu:None,menu_requested:false,show_id:None,scan_id:None,pause_id:None,quit_id:None,last_check:Instant::now(),notice:String::new(),rx:None,cancel:Arc::new(AtomicBool::new(false)),scan_start:Instant::now(),startup,quit:false,save_error:String::new(),notification:None,opened:false,action_rx:None};if b.settings.tray&&!cfg!(test){b.make_tray();}b}
+    pub fn connect(&mut self,ctx:&egui::Context){let(tx,rx)=mpsc::channel();self.wake=Some(rx);let c=ctx.clone();let menu_tx=tx.clone();MenuEvent::set_event_handler(Some(move|e:MenuEvent|{let _=menu_tx.send(Wake::Menu(e.id));c.request_repaint();}));let c=ctx.clone();TrayIconEvent::set_event_handler(Some(move|e:TrayIconEvent|{let _=tx.send(Wake::Tray(e));c.request_repaint();}));}
+    pub fn monitoring(&self)->bool{self.settings.monitor&&!self.settings.pause}
+    pub fn paused(&self)->bool{self.settings.pause||self.protected}
+    pub fn mark_hidden(&mut self,ctx:&egui::Context){self.hidden=true;ctx.data_mut(|d|d.insert_temp(egui::Id::new("linea-hidden"),true));}
     fn save(&mut self){match serde_json::to_vec_pretty(&self.settings).map_err(|e|e.to_string()).and_then(|v|std::fs::write(&self.path,v).map_err(|e|e.to_string())){Ok(_)=>self.save_error.clear(),Err(e)=>self.save_error=format!("Настройки не сохранены: {e}")}}
-    fn make_tray(&mut self){if self.tray.is_some(){return}let menu=Menu::new();let show=MenuItem::new("Открыть // Линия",true,None);let scan=MenuItem::new("Проверить ПК",true,None);let pause=MenuItem::new("Отложить напоминания на день",true,None);let quit=MenuItem::new("Выход",true,None);let _=menu.append_items(&[&show,&scan,&pause,&quit]);self.show_id=Some(show.id().clone());self.scan_id=Some(scan.id().clone());self.pause_id=Some(pause.id().clone());self.quit_id=Some(quit.id().clone());self.menu=Some(menu.clone());let rgba=crate::branding::pixels(32);if let Ok(icon)=Icon::from_rgba(rgba,32,32){match TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("// Линия — железо, драйверы и диски").with_icon(icon).build(){Ok(t)=>self.tray=Some(t),Err(e)=>self.notice=format!("Трей недоступен: {e}")}}}
+    fn make_tray(&mut self){if self.tray.is_some(){return}let menu=Menu::new();let show=MenuItem::new("Открыть // Линия",true,None);let scan=MenuItem::new("Проверить ПК",true,None);let pause=MenuItem::new("Приостановить / возобновить проверки",true,None);let quit=MenuItem::new("Выход",true,None);let _=menu.append_items(&[&show,&scan,&pause,&quit]);self.show_id=Some(show.id().clone());self.scan_id=Some(scan.id().clone());self.pause_id=Some(pause.id().clone());self.quit_id=Some(quit.id().clone());self.menu=Some(menu.clone());let rgba=crate::branding::pixels(32);if let Ok(icon)=Icon::from_rgba(rgba,32,32){match TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("// Линия — железо, драйверы и диски").with_icon(icon).build(){Ok(t)=>self.tray=Some(t),Err(e)=>self.notice=format!("Трей недоступен: {e}")}}}
     pub fn keep_in_tray(&self)->bool{self.settings.tray&&self.tray.is_some()}
     pub fn shutdown(&mut self){
         self.quit=true;self.cancel.store(true,Ordering::Relaxed);
         self.menu_requested=false;self.rx=None;
         self.notification=None;self.tray=None;self.menu=None;
     }
+    pub fn prepare_monitor_probe(&mut self,paused:bool){self.settings.monitor=true;self.settings.pause=paused;self.settings.weekly=false;self.settings.low_space=false;self.settings.tray=true;self.make_tray();}
     pub fn prepare_exit_probe(&mut self){self.settings.tray=true;self.make_tray();}
     pub fn request_probe_exit(&mut self,ctx:&egui::Context){
         if let Some(id)=self.quit_id.clone(){self.menu_action(&id,ctx);}
@@ -29,9 +35,9 @@ impl Background{
     fn menu_action(&mut self,id:&MenuId,ctx:&egui::Context)->bool{
         if Some(id)==self.quit_id.as_ref(){self.quit=true;self.cancel.store(true,Ordering::Relaxed);ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
         else if Some(id)==self.show_id.as_ref()||Some(id)==self.scan_id.as_ref(){
-            self.opened=true;ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.hidden=false;ctx.data_mut(|d|d.insert_temp(egui::Id::new("linea-hidden"),false));self.opened=true;ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             return Some(id)==self.scan_id.as_ref();
-        }else if Some(id)==self.pause_id.as_ref(){self.settings.snooze_until=now()+86400;self.save();}
+        }else if Some(id)==self.pause_id.as_ref(){self.settings.pause=!self.settings.pause;self.save();}
         false
     }
     pub fn show_menu(&mut self,frame:&eframe::Frame){
@@ -43,15 +49,15 @@ impl Background{
         }
     }
     pub fn tick(&mut self,ctx:&egui::Context,busy:bool)->bool{
-        if let Some(rx)=&self.action_rx{if let Ok(s)=rx.try_recv(){self.notice=s;self.action_rx=None;}} let mut rescan=false;while let Ok(event)=MenuEvent::receiver().try_recv(){rescan|=self.menu_action(&event.id,ctx);if self.quit{break}}
+        if let Some(rx)=&self.action_rx{if let Ok(s)=rx.try_recv(){self.notice=s;self.action_rx=None;}} let mut rescan=false;while let Some(e)=self.wake.as_ref().and_then(|r|r.try_recv().ok()){match e{Wake::Menu(id)=>rescan|=self.menu_action(&id,ctx),Wake::Tray(e)=>{if matches!(e,TrayIconEvent::DoubleClick{..}){if let Some(id)=self.show_id.clone(){self.menu_action(&id,ctx);}}}}}self.hidden=ctx.data(|d|d.get_temp::<bool>(egui::Id::new("linea-hidden")).unwrap_or(self.hidden));if ctx.input(|i|i.viewport().minimized==Some(true))&&self.keep_in_tray(){self.mark_hidden(ctx);ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));}let busy=busy||self.paused();while let Ok(event)=MenuEvent::receiver().try_recv(){rescan|=self.menu_action(&event.id,ctx);if self.quit{break}}
         while let Ok(e)=TrayIconEvent::receiver().try_recv(){if matches!(e,TrayIconEvent::DoubleClick{..}){self.opened=true;ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));ctx.send_viewport_cmd(egui::ViewportCommand::Focus);}}
-        if self.settings.tray||self.action_rx.is_some(){ctx.request_repaint_after(Duration::from_millis(500));}
+        if self.settings.tray||self.action_rx.is_some(){ctx.request_repaint_after(Duration::from_secs(5));}
         // Never start another scan or consume/save a late result after explicit Exit.
         if self.quit{return false}
-        if ctx.input(|i|i.viewport().close_requested())&&self.keep_in_tray()&&!self.quit{ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));}
+        if ctx.input(|i|i.viewport().close_requested())&&self.keep_in_tray()&&!self.quit{self.mark_hidden(ctx);ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));}
         if let Some(rx)=&self.rx{if !idle_on_ac()||self.scan_start.elapsed()>Duration::from_secs(300)||busy{self.cancel.store(true,Ordering::Relaxed)}if let Ok(bytes)=rx.try_recv(){self.rx=None;if !self.cancel.load(Ordering::Relaxed){self.settings.last_week=now();if bytes>=1<<30{self.notify(format!("Кэши занимают {}. Откройте «Диски» для новой проверки.",disk::human(bytes)));}self.save();}}}
-        if !busy&&!is_admin()&&self.settings.tray&&self.last_check.elapsed()>Duration::from_secs(self.settings.interval_minutes*60){self.last_check=Instant::now();if self.settings.low_space{let drive=std::env::var("SystemDrive").unwrap_or("C:".into());for(p,_,free)in disk::drives(){if p.starts_with(&drive)&&free<self.settings.threshold*(1<<30){self.notify(format!("На {} осталось {}. Проверьте раздел «Диски».",p,disk::human(free)));}}}}
-        if !busy&&!is_admin()&&self.settings.tray&&self.settings.weekly&&self.rx.is_none()&&now().saturating_sub(self.settings.last_week)>=7*86400&&idle_on_ac(){let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.cancel=Arc::new(AtomicBool::new(false));let c=self.cancel.clone();self.scan_start=Instant::now();std::thread::spawn(move||{let s=disk::scan(c,|_|{},true);let _=tx.send(s.items.iter().map(|i|i.bytes).sum());});}
+        if !busy&&self.settings.tray&&self.last_check.elapsed()>Duration::from_secs(self.settings.interval_minutes*60){self.last_check=Instant::now();if self.settings.low_space{let drive=std::env::var("SystemDrive").unwrap_or("C:".into());for(p,_,free)in disk::drives(){if p.starts_with(&drive)&&free<self.settings.threshold*(1<<30){self.notify(format!("На {} осталось {}. Проверьте раздел «Диски».",p,disk::human(free)));}}}}
+        if !busy&&self.settings.tray&&self.settings.weekly&&self.rx.is_none()&&now().saturating_sub(self.settings.last_week)>=7*86400&&idle_on_ac(){let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.cancel=Arc::new(AtomicBool::new(false));let c=self.cancel.clone();self.scan_start=Instant::now();std::thread::spawn(move||{crate::runtime_policy::background_priority();let s=disk::scan(c,|_|{},true);let _=tx.send(s.items.iter().map(|i|i.bytes).sum());});}
         rescan
     }
     fn notify(&mut self,text:String){if !notification_due(now(),self.settings.snooze_until,self.settings.last_notice){return}self.notice=text;if let Some(tray)=&self.tray{let _=tray.set_tooltip(Some(&format!("// Линия: {}",self.notice)));}self.notification=Balloon::show(&self.notice);if self.notification.is_some(){self.settings.last_notice=now();self.save();}else{self.notice="Windows не приняла уведомление. Проверьте настройки уведомлений.".into();}}
@@ -64,18 +70,24 @@ impl Background{
         ui.add_space(14.);
         let mut changed=false;
         section(ui,Icon::Pc,"Запуск и трей",|ui|{
-            if ui.add(crate::widgets::checkbox(&mut self.settings.tray,"Оставлять в трее при закрытии окна")).changed(){changed=true;if self.settings.tray{self.make_tray()}else{if self.startup{match set_startup(false){Ok(_)=>{self.startup=false;self.notice="Автозапуск в трее тоже выключен.".into();},Err(e)=>{self.settings.tray=true;self.notice=format!("Не удалось отключить автозапуск: {e}");}}}if !self.settings.tray{self.tray=None;self.menu=None;self.cancel.store(true,Ordering::Relaxed);}}}
+            if ui.add(crate::widgets::checkbox(&mut self.settings.tray,"Сворачивать и закрывать окно в трей")).changed(){changed=true;if self.settings.tray{self.make_tray()}else{if self.startup{match set_startup(false){Ok(_)=>{self.startup=false;self.notice="Автозапуск в трее тоже выключен.".into();},Err(e)=>{self.settings.tray=true;self.notice=format!("Не удалось отключить автозапуск: {e}");}}}if !self.settings.tray{self.tray=None;self.menu=None;self.cancel.store(true,Ordering::Relaxed);}}}
             if ui.add(crate::widgets::checkbox(&mut self.startup,"Запускать с Windows в трее")).changed(){match set_startup(self.startup){Ok(_)=>{if self.startup{self.settings.tray=true;self.make_tray();}changed=true},Err(e)=>{self.startup=!self.startup;self.notice=format!("Автозапуск не изменён: {e}")}}}
             crate::widgets::disclosure("Если перемещаете portable-папку").show(ui,|ui|{ui.label(RichText::new("Автозапуск привязан к текущему пути EXE. После перемещения папки выключите и включите его заново. Windows может отдельно запретить автозапуск.").small().color(MUTED));});
             if ui.add_enabled(self.keep_in_tray(),crate::widgets::button("Меню трея")).clicked(){self.menu_requested=true;}
             if self.settings.tray&&self.tray.is_none(){ui.label(egui::RichText::new("Меню трея недоступно: значок не создан.").small().color(MUTED));}
         });
+        section(ui,Icon::Stress,"Сбор показателей",|ui|{
+            changed|=ui.add(crate::widgets::checkbox(&mut self.settings.monitor,"Собирать показатели в фоне раз в 30 секунд")).changed();
+            changed|=ui.add(crate::widgets::checkbox(&mut self.settings.pause,"Приостановить фоновые проверки")).changed();
+            ui.label(RichText::new("Локальный журнал CPU и GPU — до 4 МБ. Автоматической отправки на сервер нет.").small().color(MUTED));
+            ui.label(RichText::new("В игре на весь экран сбор приостанавливается. Для оконных игр используйте паузу в меню трея.").small().color(MUTED));
+        });
         section(ui,Icon::Disk,"Фоновые проверки",|ui|{
             ui.label(RichText::new("Только анализ и напоминания — без автоматической очистки.").small().color(MUTED));
-            if !self.settings.tray{ui.label(RichText::new("Для проверок включите «Оставлять в трее» выше.").small().color(MUTED));}
-            if is_admin(){ui.colored_label(MUTED,"В режиме администратора фоновые проверки не выполняются.");}
+            if !self.settings.tray{ui.label(RichText::new("Для проверок включите «Сворачивать и закрывать окно в трей» выше.").small().color(MUTED));}
+
             ui.add_space(5.);
-            ui.add_enabled_ui(self.settings.tray&&!is_admin(),|ui|{
+            ui.add_enabled_ui(self.settings.tray,|ui|{
                 changed|=ui.add(crate::widgets::checkbox(&mut self.settings.low_space,"Предупреждать, когда на системном диске мало места")).changed();
                 ui.add_enabled_ui(self.settings.low_space,|ui|{crate::widgets::control_row(ui,|ui|{
                     ui.add_space(24.);ui.label("Меньше");changed|=crate::widgets::field_scope(ui,|ui|ui.add(egui::DragValue::new(&mut self.settings.threshold).range(1..=500).suffix(" ГБ"))).inner.changed();
@@ -105,7 +117,7 @@ impl Background{
         if changed{self.save();}
     }
 }
-fn idle_on_ac()->bool{unsafe{let mut input=windows_sys::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO{cbSize:std::mem::size_of::<windows_sys::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO>() as u32,dwTime:0};if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo(&mut input)==0{return false}let idle=windows_sys::Win32::System::SystemInformation::GetTickCount().wrapping_sub(input.dwTime);let mut power:windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS=std::mem::zeroed();windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut power)!=0&&power.ACLineStatus==1&&idle>=300000}}
+pub fn idle_on_ac()->bool{unsafe{let mut input=windows_sys::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO{cbSize:std::mem::size_of::<windows_sys::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO>() as u32,dwTime:0};if windows_sys::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo(&mut input)==0{return false}let idle=windows_sys::Win32::System::SystemInformation::GetTickCount().wrapping_sub(input.dwTime);let mut power:windows_sys::Win32::System::Power::SYSTEM_POWER_STATUS=std::mem::zeroed();windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut power)!=0&&power.ACLineStatus==1&&idle>=300000}}
 fn notification_due(time:u64,snooze:u64,last:u64)->bool{time>=snooze&&time.saturating_sub(last)>=86400}
 fn elevate_app()->Receiver<String>{let(tx,rx)=mpsc::channel();std::thread::spawn(move||{
     let result=std::env::current_exe().map_err(|e|e.to_string()).and_then(|exe|elevated(&exe,"",false))
@@ -215,7 +227,3 @@ pub fn notification_probe(dir:&std::path::Path)->Result<(),String>{
     let result=serde_json::json!({"admin":is_admin(),"nativeQueued":queued,"nativeShown":shown,"dailyBlocked":daily_blocked,"pauseBlocked":pause_blocked,"trayCreated":b.tray.is_some()});
     std::fs::write(dir.join("notification-result.json"),serde_json::to_vec_pretty(&result).unwrap()).map_err(|e|e.to_string())
 }
-
-
-
-

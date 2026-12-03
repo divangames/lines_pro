@@ -14,7 +14,7 @@ struct Motion {
     reduced: bool,
 }
 
-fn reduced_motion() -> bool {
+pub(super) fn reduced_motion() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
     let mut enabled = 1i32;
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut enabled as *mut i32).cast(), 0); }
@@ -134,7 +134,7 @@ pub fn show(ui: &mut egui::Ui) {
     motion.last=now;motion.was_hovered=hovered;
     let reduced=motion.reduced;
     ui.ctx().data_mut(|d|d.insert_temp(id,motion));
-    if !reduced && ui.input(|i|i.viewport().minimized!=Some(true)){ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));}
+    if !reduced && ui.input(|i|i.viewport().minimized!=Some(true)){ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));}
 }
 
 #[cfg(test)]
