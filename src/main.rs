@@ -5,6 +5,7 @@ mod runtime_probe;
 mod background_monitor;
 mod startup_cache;
 mod app_update;
+mod app_update_job;
 mod native_gpu;
 mod intel_gt;
 mod elevation;
@@ -102,6 +103,7 @@ impl App {
         configure(ctx); let(tx,rx)=mpsc::channel();
         let mut a=Self{runtime_probe:None,guard:Default::default(),monitor:Default::default(),startup:true,initial_scan_started:false,details_pending:false,details_loading:false,inventory_epoch:0,updater:app_update::Updater::new(ctx),stress_child:None,exit_probe:None,power_plan:Default::default(),shape:Default::default(),memory_ui:Default::default(),driver_category:String::new(),tx,rx,inv:None,updates:None,scanning:false,checking:false,error:String::new(),message:String::new(),tab:0,filter:String::new(),only_issues:false,only_updates:false,disk:Default::default(),background:background::Background::new(),vendors:vec![],vendor_checking:false,vendor_error:String::new(),sensors:Default::default(),smoke:None,smoke_since:std::time::Instant::now(),smoke_frames:0,smoke_pending:false};
         a.background.connect(ctx);let args:Vec<String>=std::env::args().collect();
+        if a.updater.is_probe(){a.startup=false;a.initial_scan_started=true;a.tab=6;a.inv=startup_cache::load();ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1060.,720.)));return a;}
         if let Some(pair)=args.windows(2).find(|a|a[0]=="--runtime-probe"){a.startup=false;a.initial_scan_started=true;a.background.prepare_monitor_probe(args.iter().any(|a|a=="--probe-paused"));a.background.mark_hidden(ctx);a.runtime_probe=Some(runtime_probe::Probe::new(pair[1].clone().into()));return a;}
         if let Some(pair)=args.windows(2).find(|a|a[0]=="--exit-probe"){a.exit_probe=Some(std::path::PathBuf::from(&pair[1]));a.background.prepare_exit_probe();return a;}
         if let Some(pair)=args.windows(2).find(|a|a[0]=="--ui-smoke"){
@@ -147,13 +149,13 @@ impl App {
         std::thread::spawn(move||{let _=tx.send(Event::Updates(updates()));c.request_repaint();});
     }
     fn hardware(&self,ui:&mut egui::Ui) {
-        if let Some(inv)=&self.inv {hardware_ui::hardware(ui,inv,&self.sensors)}else{ui.label("Собираем сведения об оборудовании…");}
+        if let Some(inv)=&self.inv {hardware_ui::hardware(ui,inv,&self.sensors)}else{ui.label(if self.background.paused(){"Сбор сведений приостановлен. Снимите паузу в настройках."}else{"Собираем сведения об оборудовании…"});}
     }}
 fn open(url:&str){use std::os::windows::process::CommandExt;let _=std::process::Command::new("explorer.exe").arg(url).creation_flags(0x08000000).spawn();}
 impl eframe::App for App {
     fn on_exit(&mut self,_gl:Option<&eframe::glow::Context>){shutdown::arm();self.disk.cancel_for_exit();self.background.shutdown();}
     fn update(&mut self,ctx:&egui::Context,frame:&mut eframe::Frame) {
-        elevation::acknowledge(ctx);
+        elevation::acknowledge(ctx);app_update_job::acknowledge(ctx);
         if let Some(shape)=self.shape.update(frame){if let Some(dir)=&self.smoke{let _=std::fs::create_dir_all(dir);let _=std::fs::write(dir.join("window-region.json"),shape.to_string());}}
         if let Some(dir)=self.smoke.clone(){
             let images=ctx.input(|i|i.events.iter().filter_map(|e|if let egui::Event::Screenshot{image,..}=e{Some(image.clone())}else{None}).collect::<Vec<_>>());
@@ -198,9 +200,12 @@ impl eframe::App for App {
             self.details_pending=false;self.details_loading=true;let tx=self.tx.clone();let c=ctx.clone();let epoch=self.inventory_epoch;let ddr5=self.inv.as_ref().is_some_and(|v|v.memory.iter().any(|m|m["SMBIOSMemoryType"].as_u64()==Some(34)));
             std::thread::spawn(move||{runtime_policy::background_priority();let mut details=system_details::collect();if ddr5&&!runtime_policy::cancelled(){details.push(spd::collect());}let result=if runtime_policy::cancelled(){Err("Пауза".into())}else{Ok(details)};let _=tx.send(Event::Details(epoch,result));c.request_repaint();});
         }
-        self.updater.background_tick(ctx,!self.background.paused()&&(!self.startup||hidden)&&!self.scanning&&!self.checking&&!self.disk.busy&&self.stress_child.is_none());
-        if self.updater.show(ctx){self.background.quit=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return}
-        if hidden{if !ctx.data(|d|d.get_temp::<bool>(egui::Id::new("hidden-applied")).unwrap_or(false)){ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));ctx.data_mut(|d|d.insert_temp(egui::Id::new("hidden-applied"),true));}ctx.request_repaint_after(Duration::from_secs(5));return}
+        if self.startup&&self.background.paused(){self.startup=false;self.message="Проверки приостановлены. Продолжить можно в настройках или меню трея.".into();ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1060.,720.)));}
+        let update_idle=(!self.startup||hidden)&&!self.scanning&&!self.checking&&!self.disk.busy&&!self.stress_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(None)));
+        self.updater.background_tick(ctx,!self.background.paused()&&update_idle,update_idle);
+        if self.updater.probe_tick(ctx){self.background.quit=true;shutdown::arm();ctx.send_viewport_cmd(egui::ViewportCommand::Close);return}
+        if self.updater.show(ctx){shutdown::arm();self.background.quit=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return}
+        if hidden{if self.background.hidden&&!ctx.data(|d|d.get_temp::<bool>(egui::Id::new("hidden-applied")).unwrap_or(false)){ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));ctx.data_mut(|d|d.insert_temp(egui::Id::new("hidden-applied"),true));}ctx.request_repaint_after(Duration::from_secs(5));return}
         ctx.data_mut(|d|d.insert_temp(egui::Id::new("hidden-applied"),false));
         if self.startup{loading_ui::splash(ctx,if self.scanning{"Определяем процессор, память и устройства"}else{"Подготавливаем приложение"},self.background.keep_in_tray());return}
         if self.scanning||self.checking||self.vendor_checking{ctx.request_repaint_after(Duration::from_millis(250));}
@@ -235,18 +240,19 @@ impl eframe::App for App {
             if !self.error.is_empty(){ui.colored_label(RED,&self.error);}
             if self.inv.is_none()&&(self.tab<=4||self.tab==7){
                 if self.scanning{loading_ui::show(ui,if self.checking{"Ищем обновления"}else if self.updates.as_ref().is_some_and(|u|u.complete()){"Проверено"}else{"Проверка не завершена"},if self.vendor_checking{"Сверяем версии"}else if self.vendor_error.is_empty(){"Проверено"}else{"Сервис недоступен"});}
-                else{ui.label(title("Не удалось собрать сведения",23.));ui.label("Нажмите «Проверить ПК», чтобы повторить сбор оборудования.");}
+                else if self.background.paused(){ui.label(title("Сбор сведений приостановлен",23.));ui.label("Снимите паузу в настройках или меню трея. После игры проверка продолжится автоматически.");}else{ui.label(title("Не удалось собрать сведения",23.));ui.label("Нажмите «Проверить ПК», чтобы повторить сбор оборудования.");}
                 return;
             }
             let scroll=egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink([false,false]).vertical_scroll_offset(if self.smoke.is_some(){std::env::args().collect::<Vec<_>>().windows(2).find(|a|a[0]=="--smoke-scroll").and_then(|a|a[1].parse().ok()).unwrap_or(0.)}else{ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("scroll",self.tab))).unwrap_or(0.))}).show(ui,|ui|{match self.tab{0=>self.hardware(ui),1=>drivers_ui::show(self,ui),2=>{if let Some(inv)=&self.inv{self.sensors.cpu(ui,inv);}},3=>{if let Some(inv)=&self.inv{self.sensors.gpu(ui,inv);}},4=>{if let Some(inv)=&self.inv{self.memory_ui.show(ui,inv,&self.sensors.sample);}},5=>self.disk.ui(ui,ctx),8=>knowledge_ui::show(ui),7=>{if let Some(inv)=&self.inv{power_ui::show(ui,&self.sensors,inv,&mut self.power_plan);}},_=>{self.background.ui(ui);if !self.monitor.status.is_empty(){ui.label(&self.monitor.status);}self.updater.settings_ui(ui)}}});ctx.data_mut(|d|d.insert_temp(egui::Id::new(("scroll",self.tab)),scroll.state.offset.y));
         });
         let wants_intel=self.tab==3&&self.sensors.sample.gpu.iter().any(|g|g["temperatureAccess"]=="administrator");
         let child_running=self.stress_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(None)));
-        if elevation::show(ctx,(wants_intel||!background::is_admin())&&self.smoke.is_none(),if self.tab==5{"--disks"}else if self.tab==3{"--intel-page"}else{""},self.disk.busy||child_running){self.background.quit=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+        if elevation::show(ctx,(wants_intel||!background::is_admin())&&self.smoke.is_none()&&!self.updater.is_probe(),if self.tab==5{"--disks"}else if self.tab==3{"--intel-page"}else{""},self.disk.busy||child_running){self.background.quit=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
     }
 }
 fn main()->eframe::Result<()> {
     let startup_args:Vec<String>=std::env::args().skip(1).collect();
+    if let Some(pair)=startup_args.windows(2).find(|a|a[0]=="--update-policy-probe"){app_update::policy_probe(std::path::Path::new(&pair[1]));return Ok(())}
     let normal_start=startup_args.is_empty()||startup_args.iter().all(|a|["--disks","--power","--intel-page","--background","--stress-window"].contains(&a.as_str()));
     if normal_start&&!background::is_admin(){
         if elevation::launch(&startup_args.join(" ")).is_ok(){return Ok(())}

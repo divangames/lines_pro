@@ -10,7 +10,8 @@ pub fn cancelled()->bool{AUTOMATIC.with(|v|v.get())&&(PAUSED.load(Ordering::Rela
 use windows_sys::Win32::{Foundation::RECT,Graphics::Gdi::{MonitorFromWindow,GetMonitorInfoW,MONITORINFO,MONITOR_DEFAULTTONEAREST},System::Threading::{GetCurrentProcessId,GetCurrentThread,SetThreadPriority,THREAD_MODE_BACKGROUND_BEGIN},UI::{Shell::*,WindowsAndMessaging::*}};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Mode{Active,Background,Paused}
 pub fn mode(hidden:bool,enabled:bool,protected:bool)->Mode{if protected{Mode::Paused}else if hidden{if enabled{Mode::Background}else{Mode::Paused}}else{Mode::Active}}
-pub fn background_priority(){AUTOMATIC.with(|v|v.set(true));unsafe{SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);}}
+pub fn low_priority(){AUTOMATIC.with(|v|v.set(false));unsafe{SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);}}
+pub fn background_priority(){low_priority();AUTOMATIC.with(|v|v.set(true));}
 pub fn protected_activity()->bool{unsafe{
     let mut state=0;if SHQueryUserNotificationState(&mut state)>=0&&matches!(state,QUNS_RUNNING_D3D_FULL_SCREEN|QUNS_PRESENTATION_MODE|QUNS_BUSY){return true}
     let hwnd=GetForegroundWindow();if hwnd.is_null(){return false}let mut pid=0;GetWindowThreadProcessId(hwnd,&mut pid);if pid==GetCurrentProcessId(){return false}

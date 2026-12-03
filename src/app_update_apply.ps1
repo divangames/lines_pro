@@ -1,4 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$Archive,[Parameter(Mandatory=$true)][string]$TargetExe,[Parameter(Mandatory=$true)][string]$ExpectedHash,[Parameter(Mandatory=$true)][int]$ParentId)
+param([Parameter(Mandatory=$true)][string]$Archive,[Parameter(Mandatory=$true)][string]$TargetExe,[Parameter(Mandatory=$true)][string]$ExpectedHash,[Parameter(Mandatory=$true)][int]$ParentId,[Parameter(Mandatory=$true)][string]$Version,[Parameter(Mandatory=$true)][string]$Token)
+$env:PSModulePath=Join-Path $PSHOME 'Modules'
+$ProgressPreference='SilentlyContinue'
 $ErrorActionPreference='Stop'
 $target=[IO.Path]::GetFullPath($TargetExe)
 $root=[IO.Path]::GetDirectoryName($target)
@@ -7,7 +9,19 @@ $stage=Join-Path ([IO.Path]::GetDirectoryName($Archive)) 'payload'
 $backup=Join-Path ([IO.Path]::GetDirectoryName($Archive)) 'backup'
 $changed=[Collections.Generic.List[object]]::new()
 $result=Join-Path $env:LOCALAPPDATA 'Linea/update-result.json'
+$work=[IO.Path]::GetDirectoryName($Archive)
+$prepared=Join-Path $work 'prepared.json'
+$started=Join-Path $env:LOCALAPPDATA ('Linea/update-started-'+$Token+'.json')
+$launched=$null
+$phase='preparing'
+function Save-Result($value){
+ $json=$value|ConvertTo-Json -Depth 6
+ New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($result)) | Out-Null
+ [IO.File]::WriteAllText((Join-Path $work 'result.json'),$json,[Text.UTF8Encoding]::new($false))
+ [IO.File]::WriteAllText($result,$json,[Text.UTF8Encoding]::new($false))
+}
 try {
+ if($Token -notmatch '^[a-fA-F0-9]{1,64}$'){throw 'Invalid restart token'}
  if((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $ExpectedHash){throw 'Контрольная сумма пакета не совпадает.'}
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $zip=[IO.Compression.ZipFile]::OpenRead($Archive)
@@ -35,24 +49,36 @@ try {
   if((Test-Path -LiteralPath $dest) -and ((Get-Item -LiteralPath $dest).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Целевой файл является ссылкой.'}
   [pscustomobject]@{source=$file.FullName;dest=$dest;backup=(Join-Path $backup $relative);existed=(Test-Path -LiteralPath $dest)}
  })
+ [IO.File]::WriteAllText($prepared,'{"ready":true}',[Text.UTF8Encoding]::new($false))
+ $phase='waiting_for_exit'
  $process=Get-Process -Id $ParentId -ErrorAction SilentlyContinue
  if($process -and !$process.WaitForExit(60000)){throw 'Приложение не завершилось за 60 секунд.'}
+ $phase='installing'
  foreach($item in $plan){
   if($item.existed){New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($item.backup)) | Out-Null;Copy-Item -LiteralPath $item.dest -Destination $item.backup -Force}
   $changed.Add($item)
   New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($item.dest)) | Out-Null
   Copy-Item -LiteralPath $item.source -Destination $item.dest -Force
  }
- New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($result)) | Out-Null
- @{success=$true;message='Линия обновлена. Резервная копия сохранена рядом с загруженным пакетом.';backup=$backup}|ConvertTo-Json|Set-Content -LiteralPath $result -Encoding UTF8
- Start-Process -FilePath $target -WindowStyle Hidden
+ $phase='restarting'
+ $launched=Start-Process -FilePath $target -ArgumentList @('--updated',$Token) -WorkingDirectory $root -PassThru
+ $deadline=(Get-Date).AddSeconds(30)
+ $ack=$null
+ while((Get-Date) -lt $deadline){
+  if(Test-Path -LiteralPath $started){try{$candidate=Get-Content -LiteralPath $started -Encoding UTF8 -Raw|ConvertFrom-Json;if($candidate.version -eq $Version -and $candidate.pid -eq $launched.Id -and $candidate.exe -eq $target){$ack=$candidate;break}}catch{}}
+  $launched.Refresh()
+  if($launched.HasExited){throw 'Новая программа завершилась до подтверждения запуска.'}
+  Start-Sleep -Milliseconds 200
+ }
+ if(!$ack){throw 'Новая программа не подтвердила запуск за 30 секунд.'}
+ Save-Result @{success=$true;phase='complete';version=$Version;message='Линия обновлена и перезапущена.';backup=$backup;previousPid=$ParentId;pid=$launched.Id;exe=$target}
 } catch {
  $message=$_.Exception.Message
+ if($launched){try{if(!$launched.HasExited){$launched.Kill();$launched.WaitForExit(5000)|Out-Null}}catch{$message+=' Не удалось завершить неответивший новый процесс.'}}
  for($i=$changed.Count-1;$i -ge 0;$i--){$item=$changed[$i];try{if($item.existed){Copy-Item -LiteralPath $item.backup -Destination $item.dest -Force}else{if(Test-Path -LiteralPath $item.dest){Remove-Item -LiteralPath $item.dest -Force}}}catch{$message+=' Не удалось восстановить: '+$item.dest}}
- New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($result)) | Out-Null
- @{success=$false;message=$message;backup=$backup;modifiedFiles=$changed.Count}|ConvertTo-Json|Set-Content -LiteralPath $result -Encoding UTF8
+ Save-Result @{success=$false;phase=$phase;version=$Version;message=$message;backup=$backup;modifiedFiles=$changed.Count;previousPid=$ParentId}
  $parent=Get-Process -Id $ParentId -ErrorAction SilentlyContinue
  if($parent){$null=$parent.WaitForExit(5000)}
- if(!(Get-Process -Id $ParentId -ErrorAction SilentlyContinue)){Start-Process -FilePath $target -ArgumentList '--update-recovery' -WindowStyle Hidden}
+ if(!(Get-Process -Id $ParentId -ErrorAction SilentlyContinue)){Start-Process -FilePath $target -ArgumentList '--update-recovery' -WorkingDirectory $root}
  exit 1
 }
