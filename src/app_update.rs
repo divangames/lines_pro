@@ -8,7 +8,7 @@ impl Default for Settings{fn default()->Self{Self{repository:"divangames/lines_p
 #[derive(Clone,Debug)]
 struct Release{version:String,url:String,digest:String}
 enum Event{Checked(Result<Option<Release>,String>),Downloaded(Result<PathBuf,String>)}
-const SERVER:&str="https://updates.linesonline.pro";
+const SERVER:&str="https://updates.xn----otbakligi6k.xn--p1ai";
 pub struct Updater{auto_due:Option<std::time::Instant>,apply_allowed:bool,ready:Option<PathBuf>,settings:Settings,path:PathBuf,rx:Option<Receiver<Event>>,release:Option<Release>,pub blocked:bool,error:String,status:String,downloading:bool,preview:bool}
 fn version(s:&str)->Option<[u64;3]>{let parts=s.strip_prefix('v').unwrap_or(s).split('.').map(str::parse::<u64>).collect::<Result<Vec<_>,_>>().ok()?;parts.try_into().ok()}
 fn valid_repo(s:&str)->bool{let v:Vec<_>=s.split('/').collect();v.len()==2&&v.iter().all(|p|!p.is_empty()&&*p!="."&&*p!=".."&&p.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_.".contains(&c)))}
@@ -114,7 +114,7 @@ impl Updater{
  }
  pub fn status_ui(&mut self,ui:&mut egui::Ui){if self.rx.is_some(){ui.label(RichText::new(&self.status).small().color(crate::MUTED));}else if let Some(r)=&self.release{if ui.link(format!("Линия {} — обновить",r.version)).clicked(){self.blocked=true;}}else if !self.error.is_empty(){if ui.link("Обновления: повторить проверку").clicked(){self.start(ui.ctx());}}else if !self.status.is_empty(){ui.label(RichText::new(&self.status).small().color(crate::MUTED));}}
  pub fn settings_ui(&mut self,ui:&mut egui::Ui){crate::widgets::section(ui,crate::widgets::Icon::Download,"Обновление программы",|ui|{
-  ui.label(format!("Линия {}",env!("CARGO_PKG_VERSION")));ui.label("Обновления с сервера Линии");ui.label(RichText::new(SERVER).small().color(crate::MUTED));
+  ui.label(format!("Линия {}",env!("CARGO_PKG_VERSION")));ui.label("Обновления с сервера Линии");ui.label(RichText::new("https://updates.линия-про.рф").small().color(crate::MUTED));
   ui.hyperlink_to("Резервные релизы на GitHub","https://github.com/divangames/lines_pro/releases");
   ui.label(RichText::new(&self.status).color(crate::MUTED));
   if ui.add_enabled(self.rx.is_none(),crate::widgets::button("Проверить обновления")).clicked(){self.settings.skip.clear();self.settings.pending.clear();if self.save(){self.start(ui.ctx());}}
